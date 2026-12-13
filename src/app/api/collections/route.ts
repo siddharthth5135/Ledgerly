@@ -21,6 +21,23 @@ function json(data: unknown, status = 200) {
   });
 }
 
+/** Calendar-day overdue count — avoids Date stringifying Date objects as "Thu Dec …". */
+function daysPastDue(dueDate: unknown): number {
+  let raw = "";
+  if (dueDate instanceof Date && Number.isFinite(dueDate.getTime())) {
+    raw = dueDate.toISOString().slice(0, 10);
+  } else {
+    const s = String(dueDate ?? "").trim();
+    const iso = s.match(/^(\d{4}-\d{2}-\d{2})/);
+    raw = iso ? iso[1] : "";
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return 0;
+  const due = Date.UTC(Number(raw.slice(0, 4)), Number(raw.slice(5, 7)) - 1, Number(raw.slice(8, 10)));
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.max(0, Math.floor((today - due) / 86400000));
+}
+
 function promiseFollowUp(promiseDate: string | null | undefined, daysLate: number) {
   if (!promiseDate) return null;
   const p = new Date(String(promiseDate).slice(0, 10));
@@ -70,8 +87,7 @@ export async function GET(req: NextRequest) {
         [invoiceId, session.ownerId]
       );
       if (!inv) return json({ ok: false, error: "Invoice not found" }, 404);
-      const due = new Date(String(inv.due_date).slice(0, 10));
-      const daysLate = Math.max(0, Math.floor((Date.now() - due.getTime()) / 86400000));
+      const daysLate = daysPastDue(inv.due_date);
       const amountDue = Math.max(0, Number(inv.total_amount) - Number(inv.amount_received || 0));
       const follow = promiseFollowUp(inv.promise_to_pay_date, daysLate);
       const autoTone =
@@ -136,10 +152,7 @@ export async function GET(req: NextRequest) {
 
     const enriched = (Array.isArray(invoices) ? invoices : []).map((raw) => {
       const inv = raw as Record<string, unknown>;
-      const due = new Date(String(inv.due_date || "").slice(0, 10));
-      const daysLate = Number.isFinite(due.getTime())
-        ? Math.max(0, Math.floor((Date.now() - due.getTime()) / 86400000))
-        : 0;
+      const daysLate = daysPastDue(inv.due_date);
       const amountDue = Math.max(0, Number(inv.total_amount || 0) - Number(inv.amount_received || 0));
       const pr = promiseMap.get(String(inv.id));
       const follow = promiseFollowUp(pr?.promise_to_pay_date, daysLate);
