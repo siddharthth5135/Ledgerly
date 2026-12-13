@@ -247,18 +247,22 @@ export async function matchBankLine(ownerId: string, actor: string, lineId: stri
   return withTx(async (db) => {
     const line = (
       await db.query(`SELECT * FROM bank_lines WHERE id = $1 AND owner_id = $2 FOR UPDATE`, [lineId, ownerId])
-    ).rows[0] as { id: string; amount: string; money_account_id: string; payment_id: string | null } | undefined;
+    ).rows[0] as { id: string; amount: string; money_account_id: string } | undefined;
     if (!line) throw new Error("Statement line not found");
-    if (line.payment_id) throw new Error("That statement line is already matched.");
+    const already = await db.query(`SELECT id FROM bank_matches WHERE bank_line_id = $1 LIMIT 1`, [line.id]);
+    if (already.rows[0]) throw new Error("That statement line is already matched.");
     const pay = (
       await db.query(`SELECT id, number, amount, money_account_id FROM customer_payments WHERE id = $1 AND owner_id = $2 FOR UPDATE`, [paymentId, ownerId])
     ).rows[0] as { id: string; number: string; amount: string; money_account_id: string } | undefined;
     if (!pay) throw new Error("Payment not found");
-    const used = await db.query(`SELECT id FROM bank_lines WHERE payment_id = $1`, [pay.id]);
+    const used = await db.query(`SELECT id FROM bank_matches WHERE payment_id = $1 LIMIT 1`, [pay.id]);
     if (used.rows[0]) throw new Error(`${pay.number} is already matched to a statement line.`);
     if (pay.money_account_id !== line.money_account_id) throw new Error("The payment and the statement line are in different accounts.");
     if (Math.abs(Number(pay.amount) - Number(line.amount)) > 0.5) throw new Error("The amounts do not match.");
-    await db.query(`UPDATE bank_lines SET payment_id = $2 WHERE id = $1`, [line.id, pay.id]);
+    await db.query(
+      `INSERT INTO bank_matches (owner_id, bank_line_id, payment_id, amount) VALUES ($1,$2,$3,$4)`,
+      [ownerId, line.id, pay.id, Number(pay.amount)]
+    );
     await db.query(
       `INSERT INTO activity_events (owner_id, actor, kind, summary, ref_type, ref_id) VALUES ($1,$2,'bank',$3,'payment',$4)`,
       [ownerId, actor, `${pay.number} is now confirmed on the bank statement`, pay.id]
@@ -311,7 +315,7 @@ export async function paymentsHome(ownerId: string) {
     queryRows(
       `SELECT p.id, p.number, p.customer_name, p.amount, p.mode, p.reference, p.paid_on::text, p.invoice_id,
               a.name AS account, i.number AS invoice_number,
-              EXISTS (SELECT 1 FROM bank_lines b WHERE b.payment_id = p.id) AS in_bank
+              EXISTS (SELECT 1 FROM bank_matches m WHERE m.payment_id = p.id) AS in_bank
          FROM customer_payments p
          LEFT JOIN money_accounts a ON a.id = p.money_account_id
          LEFT JOIN invoices i ON i.id = p.invoice_id
@@ -319,7 +323,8 @@ export async function paymentsHome(ownerId: string) {
       [ownerId]
     ),
     queryRows(
-      `SELECT b.id, b.amount, b.narration, b.reference, b.txn_date::text, b.payment_id, b.money_account_id, a.name AS account
+      `SELECT b.id, b.amount, b.narration, b.reference, b.txn_date::text, b.money_account_id, a.name AS account,
+              (SELECT m.payment_id FROM bank_matches m WHERE m.bank_line_id = b.id LIMIT 1) AS payment_id
          FROM bank_lines b JOIN money_accounts a ON a.id = b.money_account_id
         WHERE b.owner_id = $1 ORDER BY b.txn_date DESC LIMIT 40`,
       [ownerId]
@@ -378,7 +383,7 @@ export async function reportsHome(ownerId: string, period: string) {
     ),
     queryRows(
       `SELECT COALESCE(a.name,'Cash') AS account, COALESCE(SUM(p.amount),0) AS received,
-              COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM bank_lines b WHERE b.payment_id = p.id))::int AS confirmed
+              COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM bank_matches m WHERE m.payment_id = p.id))::int AS confirmed
          FROM customer_payments p LEFT JOIN money_accounts a ON a.id = p.money_account_id
         WHERE p.owner_id = $1 AND p.paid_on >= ${start}
         GROUP BY a.name ORDER BY received DESC`,
