@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   createContext,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -231,7 +232,27 @@ function DesktopMenu({
   );
 }
 
+/** Suspense boundary required — useSearchParams opts into CSR bailout during static prerender. */
 export function SiteHeader({ dark = false }: { dark?: boolean }) {
+  const shell = dark
+    ? "border-b border-white/10 bg-transparent text-white"
+    : "border-b border-[var(--line)] bg-white/90 text-[var(--ink)] backdrop-blur-md";
+  return (
+    <Suspense
+      fallback={
+        <header className={`relative z-30 h-14 ${shell}`}>
+          <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 md:px-6">
+            <BrandLogo href="/" dark={dark} size="sm" />
+          </div>
+        </header>
+      }
+    >
+      <SiteHeaderInner dark={dark} />
+    </Suspense>
+  );
+}
+
+function SiteHeaderInner({ dark = false }: { dark?: boolean }) {
   const [open, setOpen] = useState(false);
   const { user, clear } = useSessionUser();
   const pathname = usePathname();
