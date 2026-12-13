@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -75,50 +75,177 @@ export function useSessionUser() {
   return useContext(SessionContext);
 }
 
-const OWNER_PRIMARY = [
-  { href: "/dashboard", label: "Home" },
-  { href: "/invoices", label: "Invoices" },
-  { href: "/invoices/manual", label: "Bill" },
-  { href: "/smart-invoice", label: "Design" },
-  { href: "/collections", label: "Collect" },
+type NavItem = { href: string; label: string; hint: string };
+type NavMenu = { id: string; label: string; href: string; items: NavItem[] };
+
+const OWNER_MENUS: NavMenu[] = [
+  {
+    id: "home",
+    label: "Home",
+    href: "/dashboard",
+    items: [{ href: "/dashboard", label: "Dashboard", hint: "Sales, dues, and what to do today" }],
+  },
+  {
+    id: "sales",
+    label: "Sales",
+    href: "/invoices/manual",
+    items: [
+      { href: "/invoices/manual", label: "New bill", hint: "Pick a shop item and set the quantity" },
+      { href: "/invoices", label: "All invoices", hint: "Search, reprint, and mark money received" },
+      { href: "/documents?tab=quotes", label: "Quotes", hint: "A price offer. Stock does not move." },
+      { href: "/documents?tab=challans", label: "Delivery challans", hint: "Goods that leave before the bill" },
+      { href: "/time", label: "Time tracking", hint: "Log hours, then bill the work" },
+      { href: "/recurring", label: "Repeat bills", hint: "The same bill on a schedule" },
+      { href: "/smart-invoice", label: "Bill design", hint: "Your letterhead, same on print" },
+    ],
+  },
+  {
+    id: "shop",
+    label: "Shop",
+    href: "/products",
+    items: [
+      { href: "/products", label: "Items and stock", hint: "Price per 1 kg, 1 L, or 1 pc" },
+      { href: "/inventory?tab=bills", label: "Purchase bills", hint: "Saving the bill adds stock and what you owe" },
+      { href: "/inventory?tab=stock", label: "Godowns and counts", hint: "Move stock, damage, and the history" },
+      { href: "/inventory?tab=returns", label: "Sales returns", hint: "Returned goods go back on the shelf" },
+      { href: "/customers", label: "Customers", hint: "Names that fill the next bill" },
+    ],
+  },
+  {
+    id: "money",
+    label: "Money",
+    href: "/collections",
+    items: [
+      { href: "/collections", label: "Collections", hint: "Who still owes you" },
+      { href: "/payments", label: "Payments received", hint: "Which bank the money went into" },
+      { href: "/books", label: "Books", hint: "Sales, what the goods cost, and what you owe suppliers" },
+      { href: "/reports", label: "Reports", hint: "Sales, dues, GST, and unbilled time" },
+      { href: "/events", label: "All events", hint: "What changed, and who did it" },
+    ],
+  },
+  {
+    id: "gst",
+    label: "GST",
+    href: "/compliance",
+    items: [{ href: "/compliance", label: "GST, e-invoice and e-way", hint: "What is ready to file" }],
+  },
+  {
+    id: "business",
+    label: "Business",
+    href: "/settings",
+    items: [
+      { href: "/grow", label: "Grow", hint: "Ideas from the bills you already made" },
+      { href: "/settings", label: "Settings", hint: "Business name, GSTIN, and profile" },
+    ],
+  },
 ];
 
-const OWNER_MORE = [
-  { href: "/customers", label: "Customers" },
-  { href: "/grow", label: "Grow" },
-  { href: "/recurring", label: "Recurring" },
-  { href: "/books", label: "Books" },
-  { href: "/settings", label: "Settings" },
+const STAFF_MENUS: NavMenu[] = [
+  {
+    id: "sales",
+    label: "Sales",
+    href: "/invoices/manual",
+    items: [
+      { href: "/invoices/manual", label: "New bill", hint: "Pick a shop item and set the quantity" },
+      { href: "/invoices", label: "All invoices", hint: "Search and reprint" },
+    ],
+  },
 ];
 
-const STAFF_LINKS = [
-  { href: "/invoices", label: "Invoices" },
-  { href: "/invoices/manual", label: "Bill" },
-];
+function linkActive(pathname: string, href: string, search = "") {
+  const [path, query] = href.split("?");
+  if (path === "/documents") {
+    const want = new URLSearchParams(query || "").get("tab") || "quotes";
+    const current = new URLSearchParams(search).get("tab") || "quotes";
+    return pathname === "/documents" && current === want;
+  }
+  if (path === "/dashboard") return pathname === "/dashboard";
+  if (path === "/invoices") return pathname === "/invoices" || /^\/invoices\/[^/]+$/.test(pathname);
+  if (path === "/invoices/manual") return pathname.startsWith("/invoices/manual");
+  return pathname === path || pathname.startsWith(path + "/");
+}
 
-function linkActive(pathname: string, href: string) {
-  if (href === "/dashboard") return pathname === "/dashboard";
-  if (href === "/invoices") return pathname === "/invoices" || /^\/invoices\/[^/]+$/.test(pathname);
-  if (href === "/invoices/manual") return pathname.startsWith("/invoices/manual");
-  return pathname === href || pathname.startsWith(href + "/");
+function menuActive(pathname: string, menu: NavMenu, search = "") {
+  return menu.items.some((item) => linkActive(pathname, item.href, search));
+}
+
+function DesktopMenu({
+  menu,
+  pathname,
+  search,
+  dark,
+}: {
+  menu: NavMenu;
+  pathname: string;
+  search: string;
+  dark: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const active = menuActive(pathname, menu, search);
+  return (
+    <div
+      className="relative"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false);
+      }}
+    >
+      <Link
+        href={menu.href}
+        aria-expanded={open}
+        aria-haspopup="true"
+        onFocus={() => setOpen(true)}
+        className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[13px] font-semibold transition ${
+          active
+            ? dark
+              ? "bg-white/15 text-white"
+              : "bg-[var(--brand-soft)] text-[var(--brand)]"
+            : dark
+              ? "text-white/75 hover:bg-white/10 hover:text-white"
+              : "text-[var(--ink)] hover:bg-[var(--bg)]"
+        }`}
+      >
+        {menu.label}
+      </Link>
+      {open && (
+        <div className="absolute left-0 top-full z-50 w-72 pt-2">
+          <div className="rounded-xl border border-[var(--line)] bg-white py-1.5 text-[var(--ink)] shadow-lg">
+            {menu.items.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setOpen(false)}
+                className={`block px-3 py-2 ${
+                  linkActive(pathname, item.href, search) ? "bg-[var(--brand-soft)]" : "hover:bg-[var(--bg)]"
+                }`}
+              >
+                <span className="block text-sm font-semibold">{item.label}</span>
+                <span className="block text-[11px] text-[var(--muted)]">{item.hint}</span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function SiteHeader({ dark = false }: { dark?: boolean }) {
   const [open, setOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
   const { user, clear } = useSessionUser();
   const pathname = usePathname();
+  const search = useSearchParams().toString();
   const router = useRouter();
 
-  const primary = useMemo(() => {
-    if (!user) return [{ href: "/pricing", label: "Pricing" }];
-    return user.role === "staff" ? STAFF_LINKS : OWNER_PRIMARY;
+  const menus = useMemo(() => {
+    if (!user) return [];
+    return user.role === "staff" ? STAFF_MENUS : OWNER_MENUS;
   }, [user]);
 
-  const more = useMemo(() => {
-    if (!user || user.role === "staff") return [];
-    return OWNER_MORE;
-  }, [user]);
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -133,68 +260,22 @@ export function SiteHeader({ dark = false }: { dark?: boolean }) {
 
   return (
     <header className={`relative z-30 ${shell}`}>
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 md:px-8">
+      <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 md:px-6">
         <BrandLogo href={user ? "/dashboard" : "/"} dark={dark} size="sm" />
 
         <nav className="ml-2 hidden min-w-0 flex-1 items-center gap-0.5 md:flex" aria-label="Primary">
-          {primary.map((l) => {
-            const active = linkActive(pathname, l.href);
-            return (
-              <Link
-                key={l.href}
-                href={l.href}
-                className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium transition ${
-                  active
-                    ? dark
-                      ? "bg-white/15 text-white"
-                      : "bg-[var(--brand-soft)] text-[var(--brand)]"
-                    : dark
-                      ? "text-white/70 hover:bg-white/10 hover:text-white"
-                      : "text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)]"
-                }`}
-              >
-                {l.label}
-              </Link>
-            );
-          })}
-          {more.length > 0 && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setMoreOpen((v) => !v)}
-                className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium ${
-                  dark ? "text-white/70 hover:bg-white/10" : "text-[var(--muted)] hover:bg-[var(--bg)]"
-                }`}
-              >
-                More ▾
-              </button>
-              {moreOpen && (
-                <>
-                  <button
-                    type="button"
-                    className="fixed inset-0 z-40 cursor-default"
-                    aria-label="Close"
-                    onClick={() => setMoreOpen(false)}
-                  />
-                  <div className="absolute left-0 top-full z-50 mt-1 min-w-[160px] rounded-xl border border-[var(--line)] bg-white py-1 shadow-lg">
-                    {more.map((l) => (
-                      <Link
-                        key={l.href}
-                        href={l.href}
-                        onClick={() => setMoreOpen(false)}
-                        className={`block px-3 py-2 text-sm ${
-                          linkActive(pathname, l.href)
-                            ? "bg-[var(--brand-soft)] font-semibold text-[var(--brand)]"
-                            : "text-[var(--ink)] hover:bg-[var(--bg)]"
-                        }`}
-                      >
-                        {l.label}
-                      </Link>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
+          {menus.map((menu) => (
+            <DesktopMenu key={menu.id} menu={menu} pathname={pathname} search={search} dark={dark} />
+          ))}
+          {!user && (
+            <Link
+              href="/pricing"
+              className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[13px] font-semibold ${
+                dark ? "text-white/75 hover:bg-white/10" : "text-[var(--ink)] hover:bg-[var(--bg)]"
+              }`}
+            >
+              Pricing
+            </Link>
           )}
         </nav>
 
@@ -243,27 +324,37 @@ export function SiteHeader({ dark = false }: { dark?: boolean }) {
 
       {open && (
         <nav
-          className={`mx-auto flex max-w-6xl flex-col gap-0.5 px-4 pb-3 text-sm md:hidden ${
-            dark ? "" : ""
-          }`}
+          className="mx-auto flex max-w-7xl flex-col gap-0.5 px-4 pb-3 text-sm md:hidden"
         >
-          {[...primary, ...more].map((l) => (
-            <Link
-              key={l.href}
-              href={l.href}
-              onClick={() => setOpen(false)}
-              className={`rounded-xl px-3 py-2.5 ${
-                linkActive(pathname, l.href)
-                  ? dark
-                    ? "bg-white/15"
-                    : "bg-[var(--brand-soft)] font-semibold text-[var(--brand)]"
-                  : dark
-                    ? "hover:bg-white/10"
-                    : "hover:bg-[var(--bg)]"
-              }`}
-            >
-              {l.label}
+          {!user && (
+            <Link href="/pricing" onClick={() => setOpen(false)} className="rounded-xl px-3 py-2.5">
+              Pricing
             </Link>
+          )}
+          {menus.map((menu) => (
+            <div key={menu.id} className="py-1">
+              <p className={`px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide ${dark ? "text-white/50" : "text-[var(--muted)]"}`}>
+                {menu.label}
+              </p>
+              {menu.items.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setOpen(false)}
+                  className={`block rounded-xl px-3 py-2 ${
+                    linkActive(pathname, item.href, search)
+                      ? dark
+                        ? "bg-white/15"
+                        : "bg-[var(--brand-soft)] font-semibold text-[var(--brand)]"
+                      : dark
+                        ? "hover:bg-white/10"
+                        : "hover:bg-[var(--bg)]"
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </div>
           ))}
         </nav>
       )}

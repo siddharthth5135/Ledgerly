@@ -33,11 +33,11 @@ export async function GET() {
       guide: {
         title: "Connect your GST portal (per business)",
         steps: [
-          "Create API user on e-Invoice / e-Way portal (or via your GSP).",
-          "Paste Client ID, Client Secret, API username & password below.",
-          "Choose Sandbox first, then Production after tests pass.",
-          "Click Test connection — we Auth against NIC using YOUR credentials only.",
-          "Then open any invoice → Get IRN / Get e-Way (live).",
+          "Start with Demo — no portal login. Fake IRNs stay in Quill and never reach the government.",
+          "When ready, open einv-apisandbox.nic.in → Register here, then switch Environment to Sandbox and paste username, password, client id, client secret.",
+          "Turn Production on only after sandbox succeeds. Production writes real government numbers.",
+          "Click Test connection. Demo always passes locally; Sandbox/Production call NIC with YOUR credentials only.",
+          "Open a bill → Register invoice. Demo numbers are marked DEMO and are not valid tax IRNs.",
         ],
         links: {
           einvSandbox: "https://einv-apisandbox.nic.in/",
@@ -71,17 +71,21 @@ export async function PUT(req: NextRequest) {
       );
     }
     const body = await req.json();
+    const apiEnv = (body.apiEnv === "production" ? "production" : body.apiEnv === "demo" ? "demo" : "sandbox") as GstApiEnv;
+    // Demo invents IRNs locally — always leave both APIs on so Register works after one Save.
+    const einvEnabled = apiEnv === "demo" ? true : !!body.einvEnabled;
+    const ewbEnabled = apiEnv === "demo" ? true : !!body.ewbEnabled;
     const gstApi = await saveOwnerGstApi(session.ownerId, {
       provider: (body.provider === "gsp" ? "gsp" : "nic_direct") as GstApiProvider,
       gspName: body.gspName ?? null,
-      apiEnv: (body.apiEnv === "production" ? "production" : "sandbox") as GstApiEnv,
+      apiEnv,
       gstin: body.gstin ?? null,
-      einvEnabled: !!body.einvEnabled,
+      einvEnabled,
       einvUsername: body.einvUsername,
       einvPassword: body.einvPassword,
       einvClientId: body.einvClientId,
       einvClientSecret: body.einvClientSecret,
-      ewbEnabled: !!body.ewbEnabled,
+      ewbEnabled,
       ewbUsername: body.ewbUsername,
       ewbPassword: body.ewbPassword,
       ewbClientId: body.ewbClientId,
@@ -113,12 +117,11 @@ export async function POST(req: NextRequest) {
     if (!secrets) {
       return json({ ok: false, error: "Save GSTIN and API details first." }, 400);
     }
-    const result = await testOwnerGstConnection(secrets, kind);
+    const result = await testOwnerGstConnection(secrets, kind, session.ownerId);
     const gstApi = await markGstApiTest(session.ownerId, kind, result.ok, result.message);
     return json({
       ok: result.ok,
       message: result.message,
-      detail: result.detail,
       gstApi,
     });
   } catch (e) {

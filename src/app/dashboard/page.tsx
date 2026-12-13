@@ -112,10 +112,39 @@ function Panel({
 export default function DashboardPage() {
   const [period, setPeriod] = useState("monthly");
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [shopNudge, setShopNudge] = useState<{ shopType: string | null; low: number } | null>(null);
   const [recent, setRecent] = useState<Array<Record<string, unknown>>>([]);
   const [tips, setTips] = useState<Tip[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [businessName, setBusinessName] = useState("");
+  const [gstPulse, setGstPulse] = useState<{ score: number; grade: string; pending: number; headline: string } | null>(
+    null
+  );
+
+  useEffect(() => {
+    fetch("/api/products", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!d.ok) return;
+        setShopNudge({ shopType: d.shopType || null, low: Array.isArray(d.low) ? d.low.length : 0 });
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    fetch("/api/compliance", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!d.ok || !d.health) return;
+        setGstPulse({
+          score: d.health.score,
+          grade: d.health.grade,
+          pending: d.health.pending?.length || 0,
+          headline: d.health.headline,
+        });
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     setError(null);
@@ -231,6 +260,28 @@ export default function DashboardPage() {
 
       {error && <p className="mb-4 text-sm text-[var(--danger)]">{error}</p>}
 
+      {gstPulse && (
+        <Link
+          href="/compliance"
+          className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-white px-4 py-3 shadow-[var(--shadow-sm)] transition hover:border-[var(--brand)]"
+        >
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">GST readiness</p>
+            <p className="mt-0.5 text-sm font-semibold text-[var(--ink)]">{gstPulse.headline}</p>
+          </div>
+          <div className="flex items-center gap-3 text-sm">
+            <span className="rounded-full bg-[var(--brand-soft)] px-3 py-1 font-semibold text-[var(--brand)]">
+              {gstPulse.score} · {gstPulse.grade}
+            </span>
+            {gstPulse.pending > 0 ? (
+              <span className="text-xs font-semibold text-amber-900">{gstPulse.pending} open →</span>
+            ) : (
+              <span className="text-xs font-semibold text-[var(--brand)]">Open hub →</span>
+            )}
+          </div>
+        </Link>
+      )}
+
       {!overview || !derived ? (
         <div className="space-y-4">
           <div className="grid animate-pulse gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -246,6 +297,16 @@ export default function DashboardPage() {
         </div>
       ) : (
         <div className="space-y-4">
+          {shopNudge && !shopNudge.shopType && (
+            <Link href="/products" className="block rounded-2xl border border-[var(--line)] bg-white px-4 py-3 text-sm">
+              <span className="font-semibold">Set up your shop.</span> Pick what you sell and a starter list is ready to bill.
+            </Link>
+          )}
+          {shopNudge && shopNudge.shopType && shopNudge.low > 0 && (
+            <Link href="/products" className="block rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+              {shopNudge.low} item{shopNudge.low === 1 ? "" : "s"} running low. Open the shop list.
+            </Link>
+          )}
           {/* ------------------------------------------------------ KPI strip */}
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {[

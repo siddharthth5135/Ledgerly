@@ -3,6 +3,8 @@ import { AuthError, getSession, requirePermission } from "@/lib/auth";
 import { query, queryRows } from "@/lib/db";
 import { SECURITY_HEADERS } from "@/lib/security";
 import { buildSalesRegisterCsv, buildZohoInvoiceCsv } from "@/lib/sales-register-csv";
+import { getBusinessProfile } from "@/lib/business";
+import { accountBooks } from "@/lib/account-books";
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status, headers: SECURITY_HEADERS });
@@ -45,6 +47,7 @@ export async function GET(req: NextRequest) {
     const exportFmt = req.nextUrl.searchParams.get("export"); // sales | zoho
 
     if (exportFmt === "sales" || exportFmt === "tally" || exportFmt === "csv") {
+      const profile = await getBusinessProfile(session.ownerId);
       const invoices = await queryRows<{
         id: string;
         number: string;
@@ -57,9 +60,15 @@ export async function GET(req: NextRequest) {
         igst_amount: string | number;
         total_amount: string | number;
         status: string;
+        irn: string | null;
+        ewb_number: string | null;
+        hsn: string | null;
       }>(
-        `SELECT id, number, issue_date::text, customer_name, customer_gstin,
-                taxable_amount, cgst_amount, sgst_amount, igst_amount, total_amount, status::text
+        `SELECT i.id, i.number, i.issue_date::text, i.customer_name, i.customer_gstin,
+                i.taxable_amount, i.cgst_amount, i.sgst_amount, i.igst_amount, i.total_amount, i.status::text,
+                i.irn, i.ewb_number,
+                (SELECT string_agg(DISTINCT NULLIF(l.hsn, ''), ', ')
+                   FROM invoice_lines l WHERE l.invoice_id = i.id) AS hsn
            FROM sp_list_invoices(
              $1, $2::period_filter, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 500, 0
            ) AS i
@@ -79,6 +88,13 @@ export async function GET(req: NextRequest) {
           sgst: Number(r.sgst_amount || 0),
           igst: Number(r.igst_amount || 0),
           total: Number(r.total_amount || 0),
+          placeOfSupply:
+            Number(r.igst_amount) > 0 && r.customer_gstin
+              ? r.customer_gstin.slice(0, 2)
+              : (profile.gstin || "").slice(0, 2),
+          hsn: r.hsn,
+          irn: r.irn,
+          ewbNumber: r.ewb_number,
         })),
         { title }
       );
@@ -218,10 +234,17 @@ export async function GET(req: NextRequest) {
       [session.ownerId, period]
     );
 
+    const books = await accountBooks(session.ownerId, period);
+
     return NextResponse.json(
       {
         ok: true,
         period,
+        accounts: books.accounts,
+        debit: books.debit,
+        credit: books.credit,
+        balanced: books.balanced,
+        documents: books.documents,
         invoices: invoices.map((i) => ({
           id: i.id,
           number: i.number,

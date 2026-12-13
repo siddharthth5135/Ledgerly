@@ -3,6 +3,10 @@ import { AuthError, getSession, requirePermission } from "@/lib/auth";
 import { spCreateInvoice, spListInvoices, spUpsertCustomer } from "@/lib/sp";
 import { num } from "@/lib/bill-spec";
 import { sanitizePhone, sanitizeText, SECURITY_HEADERS, normalizeGstin } from "@/lib/security";
+import { maybeAutoRegisterIrn } from "@/lib/auto-irn";
+import { query } from "@/lib/db";
+import { applyShopToLines, deductSoldLines } from "@/lib/shop";
+import { applyCustomerPrices } from "@/lib/inventory";
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, {
@@ -58,13 +62,23 @@ export async function POST(req: NextRequest) {
       return json({ ok: false, error: "customerName and lines required" }, 400);
     }
 
-    const lines = linesIn.map((l: Record<string, unknown>) => ({
-      description: sanitizeText(String(l.description || "Item"), 200) || "Item",
-      hsn: sanitizeText(String(l.hsn || "9997"), 8) || "9997",
-      qty: Math.max(0.001, num(l.qty) || 0.001),
-      rate: Math.max(0, num(l.rate)),
-      gst_percent: Number(l.gstPercent ?? l.gst_percent ?? 18),
-    }));
+    const shopLines = await applyShopToLines(
+      session.ownerId,
+      linesIn.map((l: Record<string, unknown>) => ({
+        description: sanitizeText(String(l.description || "Item"), 200) || "Item",
+        hsn: sanitizeText(String(l.hsn || ""), 8),
+        qty: Math.max(0.001, num(l.qty) || 0.001),
+        rate: Math.max(0, num(l.rate)),
+        gst_percent: Number(l.gstPercent ?? l.gst_percent ?? 18),
+        batchNo: sanitizeText(String(l.batchNo || l.batch || ""), 40),
+        serial: sanitizeText(String(l.serial || ""), 40),
+      }))
+    );
+    const lines = await applyCustomerPrices(
+      session.ownerId,
+      body.priceListId ? String(body.priceListId) : null,
+      shopLines
+    );
 
     let customerId: string | null = body.customerId || null;
     const phone = sanitizePhone(body.customerPhone);
@@ -117,6 +131,38 @@ export async function POST(req: NextRequest) {
         : undefined,
       lines,
     });
+
+    const createdId =
+      invoice && typeof invoice === "object" && "id" in invoice
+        ? String((invoice as { id: unknown }).id)
+        : "";
+    if (createdId && body.status !== "draft") {
+      try {
+        await deductSoldLines(
+          session.ownerId,
+          session.userId,
+          lines.map((l: { description: string; qty: number; batchNo?: string; serial?: string }) => ({
+            description: l.description,
+            qty: l.qty,
+            batchNo: l.batchNo,
+            serial: l.serial,
+          })),
+          createdId,
+          body.warehouseId ? String(body.warehouseId) : undefined
+        );
+      } catch (err) {
+        await query(`DELETE FROM invoices WHERE id = $1 AND owner_id = $2`, [createdId, session.ownerId]);
+        const message = err instanceof Error ? err.message : "Stock could not be updated";
+        return json({ ok: false, error: `${message} The bill was not kept, so the shelf and the books still match.` }, 400);
+      }
+    }
+
+    if (createdId && body.status !== "draft" && gstin) {
+      // Fire-and-forget: never invent an IRN; errors land on gst_submit_error
+      void maybeAutoRegisterIrn(session.ownerId, createdId).catch((err) =>
+        console.error("auto-irn", err instanceof Error ? err.message : err)
+      );
+    }
 
     return json({ ok: true, invoice }, 201);
   } catch (e) {

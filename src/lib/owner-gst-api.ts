@@ -5,7 +5,7 @@
 import { queryOne } from "@/lib/db";
 import { hasEncryptionKey, maskSecret, openSecret, sealSecret } from "@/lib/secret-box";
 
-export type GstApiEnv = "sandbox" | "production";
+export type GstApiEnv = "demo" | "sandbox" | "production";
 export type GstApiProvider = "nic_direct" | "gsp";
 
 export type OwnerGstApiPublic = {
@@ -86,7 +86,7 @@ function emptyPublic(): OwnerGstApiPublic {
   return {
     provider: "nic_direct",
     gspName: null,
-    apiEnv: "sandbox",
+    apiEnv: "demo",
     gstin: null,
     einvEnabled: false,
     einvUsernameMasked: null,
@@ -116,24 +116,27 @@ function toPublic(row: Row | null): OwnerGstApiPublic {
   if (!row) return emptyPublic();
   const einvUser = openSecret(row.einv_username_enc);
   const ewbUser = openSecret(row.ewb_username_enc);
+  const isDemo = row.api_env === "demo";
   const einvReady =
     row.einv_enabled &&
-    !!openSecret(row.einv_username_enc) &&
-    !!openSecret(row.einv_password_enc) &&
-    !!openSecret(row.einv_client_id_enc) &&
-    !!openSecret(row.einv_client_secret_enc) &&
-    !!row.gstin;
+    !!row.gstin &&
+    (isDemo ||
+      (!!openSecret(row.einv_username_enc) &&
+        !!openSecret(row.einv_password_enc) &&
+        !!openSecret(row.einv_client_id_enc) &&
+        !!openSecret(row.einv_client_secret_enc)));
   const ewbReady =
     row.ewb_enabled &&
-    !!openSecret(row.ewb_username_enc) &&
-    !!openSecret(row.ewb_password_enc) &&
-    !!(openSecret(row.ewb_client_id_enc) || openSecret(row.einv_client_id_enc)) &&
-    !!(openSecret(row.ewb_client_secret_enc) || openSecret(row.einv_client_secret_enc)) &&
-    !!row.gstin;
+    !!row.gstin &&
+    (isDemo ||
+      (!!openSecret(row.ewb_username_enc) &&
+        !!openSecret(row.ewb_password_enc) &&
+        !!(openSecret(row.ewb_client_id_enc) || openSecret(row.einv_client_id_enc)) &&
+        !!(openSecret(row.ewb_client_secret_enc) || openSecret(row.einv_client_secret_enc))));
   return {
     provider: (row.provider as GstApiProvider) || "nic_direct",
     gspName: row.gsp_name,
-    apiEnv: (row.api_env as GstApiEnv) || "sandbox",
+    apiEnv: (row.api_env as GstApiEnv) || "demo",
     gstin: row.gstin,
     einvEnabled: row.einv_enabled,
     einvUsernameMasked: maskSecret(einvUser),
@@ -178,7 +181,7 @@ export async function getOwnerGstApiSecrets(ownerId: string): Promise<OwnerGstAp
   return {
     provider: (row.provider as GstApiProvider) || "nic_direct",
     gspName: row.gsp_name,
-    apiEnv: (row.api_env as GstApiEnv) || "sandbox",
+    apiEnv: (row.api_env as GstApiEnv) || "demo",
     gstin: row.gstin,
     einv: {
       enabled: row.einv_enabled,
@@ -275,7 +278,7 @@ export async function saveOwnerGstApi(ownerId: string, input: SaveOwnerGstApiInp
       ownerId,
       input.provider || prev?.provider || "nic_direct",
       input.gspName !== undefined ? input.gspName : prev?.gsp_name || null,
-      input.apiEnv || prev?.api_env || "sandbox",
+      input.apiEnv || prev?.api_env || "demo",
       gstin,
       input.einvEnabled ?? prev?.einv_enabled ?? false,
       pickEnc(input.einvUsername, prev?.einv_username_enc, clearEmpty),
@@ -293,6 +296,86 @@ export async function saveOwnerGstApi(ownerId: string, input: SaveOwnerGstApiInp
   );
 
   return toPublic(row);
+}
+
+function missingColumn(e: unknown) {
+  const code = e && typeof e === "object" && "code" in e ? String((e as { code?: string }).code) : "";
+  return code === "42703";
+}
+
+/** Cached NIC login. Sek is sealed. Missing columns (before migration 010) are ignored. */
+export async function loadGstSession(ownerId: string, kind: "einv" | "ewb") {
+  try {
+    const row = await queryOne<{
+      token_enc: string | null;
+      sek_enc: string | null;
+      expiry: string | null;
+    }>(
+      kind === "einv"
+        ? `SELECT einv_token_enc AS token_enc, einv_sek_enc AS sek_enc, einv_token_expiry::text AS expiry
+             FROM owner_gst_api WHERE owner_id = $1`
+        : `SELECT ewb_token_enc AS token_enc, ewb_sek_enc AS sek_enc, ewb_token_expiry::text AS expiry
+             FROM owner_gst_api WHERE owner_id = $1`,
+      [ownerId]
+    );
+    if (!row?.token_enc || !row.sek_enc || !row.expiry) return null;
+    const expiry = new Date(row.expiry);
+    if (Number.isNaN(expiry.getTime()) || expiry.getTime() < Date.now() + 90_000) return null;
+    const token = openSecret(row.token_enc);
+    const sekB64 = openSecret(row.sek_enc);
+    if (!token || !sekB64) return null;
+    return { token, sek: Buffer.from(sekB64, "base64"), expiry };
+  } catch (e) {
+    if (missingColumn(e)) return null;
+    throw e;
+  }
+}
+
+export async function saveGstSession(
+  ownerId: string,
+  kind: "einv" | "ewb",
+  session: { token: string; sek: Buffer; expiry: Date }
+) {
+  const tokenEnc = sealSecret(session.token);
+  const sekEnc = sealSecret(session.sek.toString("base64"));
+  try {
+    if (kind === "einv") {
+      await queryOne(
+        `UPDATE owner_gst_api
+            SET einv_token_enc = $2, einv_sek_enc = $3, einv_token_expiry = $4, updated_at = NOW()
+          WHERE owner_id = $1`,
+        [ownerId, tokenEnc, sekEnc, session.expiry.toISOString()]
+      );
+    } else {
+      await queryOne(
+        `UPDATE owner_gst_api
+            SET ewb_token_enc = $2, ewb_sek_enc = $3, ewb_token_expiry = $4, updated_at = NOW()
+          WHERE owner_id = $1`,
+        [ownerId, tokenEnc, sekEnc, session.expiry.toISOString()]
+      );
+    }
+  } catch (e) {
+    if (missingColumn(e)) return;
+    throw e;
+  }
+}
+
+export async function clearGstSession(ownerId: string, kind: "einv" | "ewb") {
+  try {
+    await queryOne(
+      kind === "einv"
+        ? `UPDATE owner_gst_api
+              SET einv_token_enc = NULL, einv_sek_enc = NULL, einv_token_expiry = NULL, updated_at = NOW()
+            WHERE owner_id = $1`
+        : `UPDATE owner_gst_api
+              SET ewb_token_enc = NULL, ewb_sek_enc = NULL, ewb_token_expiry = NULL, updated_at = NOW()
+            WHERE owner_id = $1`,
+      [ownerId]
+    );
+  } catch (e) {
+    if (missingColumn(e)) return;
+    throw e;
+  }
 }
 
 export async function markGstApiTest(

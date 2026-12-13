@@ -1123,7 +1123,8 @@ export function hasGstColumn(spec: BillSpec): boolean {
 
 /** GST % applying to one line: the line's own rate (if the column is on) else the bill rate. */
 export function itemGstPercent(spec: BillSpec, it: BillItem, billPct: number): number {
-  if (hasGstColumn(spec)) {
+  const fromShop = String(it.shop_gst || "") === "1";
+  if (hasGstColumn(spec) || fromShop) {
     const raw = (it[GST_COLUMN_KEY] ?? "").toString().trim();
     if (raw !== "") {
       const n = Number(raw.replace("%", ""));

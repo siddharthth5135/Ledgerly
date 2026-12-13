@@ -11,12 +11,15 @@ export function PrintToolbar({
   total,
   businessName,
   customerPhone,
+  needsRegister,
 }: {
   invoiceId: string;
   invoiceNumber: string;
   total: string;
   businessName: string;
   customerPhone?: string;
+  /** B2B bill with no IRN yet — print alone never creates one */
+  needsRegister?: boolean;
 }) {
   const editHref =
     invoiceId && invoiceId !== "undefined" ? `/invoices/${invoiceId}` : "/invoices";
@@ -137,6 +140,16 @@ export function PrintToolbar({
           </button>
         </div>
         {note && <p className="w-full text-xs text-[var(--muted)]">{note}</p>}
+        {needsRegister && (
+          <p className="w-full rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-950">
+            No IRN on this print yet. Open{" "}
+            <Link href={editHref} className="font-semibold underline">
+              Edit view
+            </Link>{" "}
+            → <span className="font-semibold">Register invoice</span> (and e-Way if goods are moving). Then refresh
+            this page — Demo marks show as DEMO, not live government numbers.
+          </p>
+        )}
       </div>
     </div>
   );

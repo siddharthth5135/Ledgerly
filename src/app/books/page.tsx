@@ -1,28 +1,30 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { AppShell } from "@/components/SiteChrome";
-import { Pill, StatusPill } from "@/components/Pill";
 import { inrExact } from "@/lib/format";
 
-type Row = {
+type JournalLine = { account: string; debit: number; credit: number };
+type Doc = {
   id: string;
+  kind: string;
   number: string;
-  customerName: string;
-  status: string;
+  party: string;
+  date: string;
   amount: number;
-  booksSyncedTo: string;
-  journal: Array<{ account: string; debit: number; credit: number }>;
+  journal: JournalLine[];
 };
 
 const PERIODS = ["weekly", "monthly", "quarterly", "yearly"] as const;
 
 export default function BooksPage() {
   const [period, setPeriod] = useState<(typeof PERIODS)[number]>("monthly");
-  const [rows, setRows] = useState<Row[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [profit, setProfit] = useState<{ taxable: number; cogs: number; gross: number } | null>(null);
+  const [accounts, setAccounts] = useState<JournalLine[]>([]);
+  const [documents, setDocuments] = useState<Doc[]>([]);
+  const [balanced, setBalanced] = useState(true);
 
   async function load() {
     const res = await fetch(`/api/books?period=${period}`);
@@ -32,7 +34,11 @@ export default function BooksPage() {
       return;
     }
     setError(null);
-    setRows(data.invoices || []);
+    setAccounts(data.accounts || []);
+    setDocuments(data.documents || []);
+    setBalanced(data.balanced !== false);
+    const profitRes = await fetch("/api/inventory", { credentials: "include" }).then((r) => r.json()).catch(() => null);
+    if (profitRes?.ok && profitRes.profit) setProfit(profitRes.profit);
   }
 
   useEffect(() => {
@@ -51,8 +57,8 @@ export default function BooksPage() {
 
   return (
     <AppShell
-      title="Books Bridge"
-      subtitle="Download one clean sales CSV for the whole period — weekly, monthly, quarterly or yearly. Give it to your CA / import to Tally or Zoho."
+      title="Books"
+      subtitle="Every sales bill, credit note, purchase, supplier payment, and stock change posts to the same accounts. Debits match credits."
     >
       <div className="mb-6 flex flex-wrap items-center gap-2">
         {PERIODS.map((p) => (
@@ -68,6 +74,39 @@ export default function BooksPage() {
           </button>
         ))}
       </div>
+
+      {profit && (
+        <p className="mb-4 text-sm text-[var(--muted)]">
+          This month, sales before tax {inrExact(profit.taxable)} minus what those goods cost {inrExact(profit.cogs)} leaves a gross profit of {inrExact(profit.gross)}.
+        </p>
+      )}
+
+      <section className="surface-card mb-6 overflow-hidden">
+        <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
+          <h2 className="font-semibold">Accounts for this {period.replace("ly", "")}</h2>
+          <span className={`text-xs font-semibold ${balanced ? "text-emerald-800" : "text-red-700"}`}>
+            {balanced ? "Debits equal credits" : "Out of balance"}
+          </span>
+        </div>
+        <table className="w-full text-left text-sm">
+          <thead className="text-xs uppercase text-[var(--muted)]">
+            <tr>
+              <th className="px-4 py-2">Account</th>
+              <th className="px-4 py-2 text-right">Debit</th>
+              <th className="px-4 py-2 text-right">Credit</th>
+            </tr>
+          </thead>
+          <tbody>
+            {accounts.map((a) => (
+              <tr key={a.account} className="border-t border-[var(--line)]">
+                <td className="px-4 py-2">{a.account}</td>
+                <td className="px-4 py-2 text-right font-mono">{a.debit ? inrExact(a.debit) : ""}</td>
+                <td className="px-4 py-2 text-right font-mono">{a.credit ? inrExact(a.credit) : ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
 
       <div className="mb-8 flex flex-wrap gap-3 rounded-2xl border border-[var(--line)] bg-white p-5">
         <button
@@ -93,49 +132,26 @@ export default function BooksPage() {
       {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
       {note && <p className="mb-4 text-sm text-[var(--ok)]">{note}</p>}
 
-      <div className="space-y-4">
+      <div className="mb-8 space-y-3">
         <p className="text-sm font-semibold text-[var(--muted)]">
-          Preview · {rows.length} invoice{rows.length === 1 ? "" : "s"} in this period
+          {documents.length} document{documents.length === 1 ? "" : "s"} posted this {period.replace("ly", "")}
         </p>
-        {rows.map((r) => (
-          <section key={r.id} className="rounded-2xl border border-[var(--line)] bg-white p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <Link
-                  href={`/invoices/${r.id}`}
-                  className="font-display text-lg font-semibold text-[var(--brand)]"
-                >
-                  {r.number}
-                </Link>
-                <p className="text-sm text-[var(--muted)]">
-                  {r.customerName} · {inrExact(r.amount)}
-                </p>
-                <div className="mt-2 flex gap-2">
-                  <StatusPill status={r.status} />
-                  <Pill>
-                    {r.booksSyncedTo === "none" ? "Not exported yet" : `Exported → ${r.booksSyncedTo}`}
-                  </Pill>
-                </div>
-              </div>
-            </div>
-            <ul className="mt-3 space-y-1 text-xs text-[var(--muted)]">
-              {r.journal.map((j) => (
-                <li key={j.account} className="flex justify-between border-t border-[var(--line)] pt-1">
+        {documents.map((d) => (
+          <section key={`${d.kind}-${d.id}`} className="rounded-2xl border border-[var(--line)] bg-white p-4">
+            <p className="text-sm font-semibold">{d.kind} · {d.number}</p>
+            <p className="text-xs text-[var(--muted)]">{d.date}{d.party ? ` · ${d.party}` : ""} · {inrExact(d.amount)}</p>
+            <ul className="mt-2 space-y-1 text-xs text-[var(--muted)]">
+              {d.journal.map((j, i) => (
+                <li key={`${j.account}-${i}`} className="flex justify-between border-t border-[var(--line)] pt-1">
                   <span>{j.account}</span>
-                  <span className="font-mono">
-                    Dr {inrExact(j.debit)} · Cr {inrExact(j.credit)}
-                  </span>
+                  <span className="font-mono">{j.debit ? `Dr ${inrExact(j.debit)}` : `Cr ${inrExact(j.credit)}`}</span>
                 </li>
               ))}
             </ul>
           </section>
         ))}
-        {rows.length === 0 && (
-          <p className="rounded-2xl border border-[var(--line)] bg-white px-5 py-10 text-center text-[var(--muted)]">
-            No invoices in this period
-          </p>
-        )}
       </div>
+
     </AppShell>
   );
 }

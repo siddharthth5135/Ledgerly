@@ -25,6 +25,20 @@ export function warmBrowser(): Promise<Browser> {
   return getBrowser();
 }
 
+export async function renderHtmlPdf(html: string): Promise<Buffer> {
+  const browser = await getBrowser();
+  const ctx = await browser.newContext();
+  try {
+    const page = await ctx.newPage();
+    await page.setContent(html, { waitUntil: "domcontentloaded" });
+    await page.emulateMedia({ media: "print" });
+    const pdf = await page.pdf({ format: "A4", printBackground: true, margin: { top: "12mm", right: "12mm", bottom: "12mm", left: "12mm" } });
+    return Buffer.from(pdf);
+  } finally {
+    await ctx.close();
+  }
+}
+
 export async function renderInvoicePdf(pageUrl: string): Promise<Buffer> {
   const browser = await getBrowser();
   const ctx = await browser.newContext({ viewport: { width: 900, height: 1300 }, deviceScaleFactor: 2 });

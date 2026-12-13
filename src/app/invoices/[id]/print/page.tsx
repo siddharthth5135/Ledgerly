@@ -3,6 +3,7 @@ import { getSession } from "@/lib/auth";
 import { inrExact } from "@/lib/format";
 import { PrintToolbar } from "@/components/PrintToolbar";
 import { BillDocument } from "@/components/BillDocument";
+import { GovtMarks } from "@/components/GovtMarks";
 import { ddmmyyyy, loadInvoiceRender } from "@/lib/invoice-render";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +20,10 @@ export default async function PrintInvoicePage({
   if (!r) notFound();
 
   const { inv, lines, spec, values, items, invoiceId } = r;
+  const buyerGstin = String(inv.customer_gstin || values.gstin || "").toUpperCase();
+  const b2b = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(buyerGstin);
+  const hasIrn = !!inv.irn && String(inv.irn_status || "") !== "cancelled";
+  const needsRegister = b2b && !hasIrn;
 
   return (
     <div className="min-h-screen bg-[#cfd3d8] text-black print:bg-white">
@@ -28,6 +33,7 @@ export default async function PrintInvoicePage({
         total={inrExact(Number(inv.total_amount || 0))}
         businessName={r.profile.name || session.businessName || "Quill"}
         customerPhone={String(inv.customer_phone || "")}
+        needsRegister={needsRegister}
       />
       {spec ? (
         <div className="mx-auto w-[210mm] py-4 print:py-0">
@@ -39,6 +45,16 @@ export default async function PrintInvoicePage({
               mode="print"
               fallbackInvoiceNo={r.number}
               fallbackInvoiceDate={r.issueDate}
+            />
+            <GovtMarks
+              irn={inv.irn ? String(inv.irn) : null}
+              qr={inv.irn_qr ? String(inv.irn_qr) : null}
+              ackNo={inv.irn_ack_no ? String(inv.irn_ack_no) : null}
+              ackDate={inv.irn_ack_date ? String(inv.irn_ack_date) : null}
+              ewbNumber={inv.ewb_number ? String(inv.ewb_number) : null}
+              ewbValidUpto={inv.ewb_valid_upto ? String(inv.ewb_valid_upto) : null}
+              cancelled={String(inv.irn_status || "") === "cancelled"}
+              irnStatus={inv.irn_status ? String(inv.irn_status) : null}
             />
           </div>
         </div>
@@ -100,6 +116,16 @@ export default async function PrintInvoicePage({
             </div>
           </div>
           {inv.notes ? <p className="mt-8 text-sm text-black/70">{String(inv.notes)}</p> : null}
+          <GovtMarks
+            irn={inv.irn ? String(inv.irn) : null}
+            qr={inv.irn_qr ? String(inv.irn_qr) : null}
+            ackNo={inv.irn_ack_no ? String(inv.irn_ack_no) : null}
+            ackDate={inv.irn_ack_date ? String(inv.irn_ack_date) : null}
+            ewbNumber={inv.ewb_number ? String(inv.ewb_number) : null}
+            ewbValidUpto={inv.ewb_valid_upto ? String(inv.ewb_valid_upto) : null}
+            cancelled={String(inv.irn_status || "") === "cancelled"}
+            irnStatus={inv.irn_status ? String(inv.irn_status) : null}
+          />
         </article>
       )}
     </div>

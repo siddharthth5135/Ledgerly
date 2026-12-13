@@ -30,10 +30,14 @@ export type SalesRegisterRow = {
   sgst: number;
   igst: number;
   total: number;
+  placeOfSupply?: string | null;
+  hsn?: string | null;
+  irn?: string | null;
+  ewbNumber?: string | null;
 };
 
 const HEADER =
-  "DATE,INVOICE NO,COMPANY NAME,GST NO,TAXABLE,CGST,SGST,IGST,ROUND OFF,TOTAL";
+  "DATE,INVOICE NO,COMPANY NAME,GST NO,TAXABLE,CGST,SGST,IGST,ROUND OFF,TOTAL,PLACE OF SUPPLY,HSN,IRN,E-WAY";
 
 /** Professional period sales CSV (weekly / monthly / quarterly / yearly). */
 export function buildSalesRegisterCsv(
@@ -63,6 +67,10 @@ export function buildSalesRegisterCsv(
       igst,
       roundOff,
       total,
+      csvCell(r.placeOfSupply || ""),
+      csvCell(r.hsn || ""),
+      csvCell(r.irn || ""),
+      csvCell(r.ewbNumber || ""),
     ].join(",");
   });
 
@@ -79,7 +87,7 @@ export function buildSalesRegisterCsv(
     const tI = round2(sorted.reduce((s, r) => s + Number(r.igst), 0));
     const tTot = round2(sorted.reduce((s, r) => s + Number(r.total), 0));
     out.push(
-      ["", "", "TOTAL", "", tTax, tC, tS, tI, "", tTot].map(csvCell).join(",")
+      ["", "", "TOTAL", "", tTax, tC, tS, tI, "", tTot, "", "", "", ""].map(csvCell).join(",")
     );
   }
   return out.join("\n");

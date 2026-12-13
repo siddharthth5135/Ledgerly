@@ -3,6 +3,7 @@ import { AuthError, getSession, requirePermission } from "@/lib/auth";
 import { queryOne, queryRows } from "@/lib/db";
 import { SECURITY_HEADERS } from "@/lib/security";
 import { spCreateInvoice } from "@/lib/sp";
+import { applyShopToLines } from "@/lib/shop";
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status, headers: SECURITY_HEADERS });
@@ -174,6 +175,7 @@ export async function PUT(req: NextRequest) {
         gst_percent: Number(l.gst_percent ?? l.gstPercent ?? 18),
       }));
       if (!lines.length) continue;
+      const shopLines = await applyShopToLines(session.ownerId, lines);
       const invoice = await spCreateInvoice({
         ownerId: session.ownerId,
         createdBy: session.userId,
@@ -191,7 +193,7 @@ export async function PUT(req: NextRequest) {
           __recurring_schedule_id: r.id,
           __recurring_title: r.title,
         },
-        lines,
+        lines: shopLines,
         dueDate: (() => {
           const d = new Date();
           d.setDate(d.getDate() + (r.due_days || 10));

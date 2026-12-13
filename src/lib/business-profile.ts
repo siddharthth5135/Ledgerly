@@ -11,6 +11,8 @@ export type BusinessProfile = {
   state: string;
   stateCode: string;
   address: string;
+  /** City or town only. The e-Invoice portal rejects a full address in this field. */
+  city: string;
   /** Six-digit PIN, also appended to address when loaded from the owner row. */
   pincode: string;
   phone: string;
@@ -28,6 +30,7 @@ export function emptyProfile(): BusinessProfile {
     state: "",
     stateCode: "",
     address: "",
+    city: "",
     pincode: "",
     phone: "",
     email: "",

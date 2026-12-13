@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { AuthError, getSession, requirePermission } from "@/lib/auth";
 import { spSetMoneyReceived, getInvoiceById, spGetInvoiceWithLines } from "@/lib/sp";
 import { query } from "@/lib/db";
+import { deductSoldLines } from "@/lib/shop";
 import { SECURITY_HEADERS } from "@/lib/security";
 
 function json(data: unknown, status = 200) {
@@ -65,6 +66,23 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
 
     /** Approve a recurring draft → becomes a real sent bill */
     if (body.action === "approve" || body.action === "approve_send") {
+      const detail = await spGetInvoiceWithLines(session.ownerId, id);
+      const invoice = detail?.invoice as { status?: string } | null;
+      const draftLines = (Array.isArray(detail?.lines) ? detail.lines : []) as { description: string; qty: string | number }[];
+      if (!invoice || invoice.status !== "draft") {
+        return json({ ok: false, error: "Draft not found (already approved or cancelled?)" }, 404);
+      }
+      try {
+        await deductSoldLines(
+          session.ownerId,
+          session.userId,
+          draftLines.map((l) => ({ description: l.description, qty: Number(l.qty) })),
+          id
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Stock could not be updated";
+        return json({ ok: false, error: `${message} The bill is still a draft.` }, 400);
+      }
       const res = await query(
         `UPDATE invoices
             SET status = 'sent'::invoice_status,

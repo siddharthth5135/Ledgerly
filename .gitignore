@@ -27,6 +27,12 @@
 # uploaded bill backgrounds (exact template images)
 /public/uploads/
 
+# local caches / one-off exports
+/demo-assets/*.webm
+*.pptx
+/pitch-assets/
+ledgerly.pdf
+
 # debug
 npm-debug.log*
 yarn-debug.log*

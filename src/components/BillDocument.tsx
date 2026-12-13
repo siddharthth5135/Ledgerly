@@ -11,6 +11,8 @@ import {
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { createPortal } from "react-dom";
+import { canonicalUnit, unitPhrase } from "@/lib/units";
 import {
   EMPTY_ITEM,
   amountInWordsINR,
@@ -71,7 +73,151 @@ type Props = {
   onPlace?: (xPct: number, yPct: number) => void;
   /** Free box to focus for typing right after it was placed */
   focusId?: string | null;
+  /** Shop items. On a new bill the item name is chosen from this list. */
+  products?: ShopProductPick[];
 };
+
+export type ShopProductPick = {
+  name: string;
+  hsn: string;
+  rate: string;
+  gst: string;
+  unit: string;
+  stock: number;
+  track: boolean;
+  barcode?: string;
+};
+
+function isItemNameColumn(c: { key: string; label: string; type: string }) {
+  if (c.type !== "text") return false;
+  if (c.key === "hsn" || c.key === "unit") return false;
+  if (["description", "particulars", "item", "product", "name"].includes(c.key)) return true;
+  return /particular|description|item|product/i.test(c.label);
+}
+
+function ShopItemCell({
+  products,
+  value,
+  onPick,
+  onType,
+}: {
+  products: ShopProductPick[];
+  value: string;
+  onPick: (p: ShopProductPick) => void;
+  onType?: (text: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState(value);
+  const closeTimer = useRef<number | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number; width: number; up: boolean } | null>(null);
+  useEffect(() => setQ(value), [value]);
+  const query = q.trim().toLowerCase();
+  const matches = (products || [])
+    .filter((p) => {
+      if (!query) return true;
+      return p.name.toLowerCase().includes(query) || (p.barcode || "").toLowerCase().includes(query);
+    })
+    .slice(0, 12);
+  function placeMenu() {
+    const el = inputRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const up = window.innerHeight - r.bottom < 220 && r.top > 220;
+    setMenuPos({ left: r.left, top: up ? r.top : r.bottom, width: Math.max(224, r.width), up });
+  }
+  function showList() {
+    if (closeTimer.current != null) window.clearTimeout(closeTimer.current);
+    placeMenu();
+    setOpen(true);
+  }
+  useEffect(() => {
+    if (!open) return;
+    const move = () => placeMenu();
+    window.addEventListener("scroll", move, true);
+    window.addEventListener("resize", move);
+    return () => {
+      window.removeEventListener("scroll", move, true);
+      window.removeEventListener("resize", move);
+    };
+  }, [open]);
+  function hideListSoon() {
+    if (closeTimer.current != null) window.clearTimeout(closeTimer.current);
+    closeTimer.current = window.setTimeout(() => setOpen(false), 180);
+  }
+  return (
+    <div className="relative">
+      <input
+        ref={inputRef}
+        value={q}
+        onChange={(e) => {
+          const text = e.target.value;
+          setQ(text);
+          onType?.(text);
+          showList();
+        }}
+        onFocus={showList}
+        onClick={showList}
+        onBlur={() => {
+          const exact = (products || []).find(
+            (p) => p.name.trim().toLowerCase() === q.trim().toLowerCase()
+          );
+          if (exact) onPick(exact);
+          hideListSoon();
+        }}
+        placeholder={products.length ? "Choose an item" : "Add items in Shop first"}
+        aria-expanded={open}
+        aria-autocomplete="list"
+        className="w-full bg-transparent px-0.5 text-[11px] font-semibold outline-none"
+      />
+      {open &&
+        menuPos &&
+        createPortal(
+        <ul
+          role="listbox"
+          className="max-h-52 overflow-auto rounded border border-black/15 bg-white text-left shadow-lg"
+          style={{
+            position: "fixed",
+            left: menuPos.left,
+            width: menuPos.width,
+            zIndex: 80,
+            ...(menuPos.up
+              ? { bottom: window.innerHeight - menuPos.top }
+              : { top: menuPos.top }),
+          }}
+        >
+          {products.length === 0 && (
+            <li className="px-2 py-1.5 text-[11px] text-black/60">Add items in Shop, then pick them here.</li>
+          )}
+          {products.length > 0 && matches.length === 0 && (
+            <li className="px-2 py-1.5 text-[11px] text-black/60">No shop item matches. Add it in Shop.</li>
+          )}
+          {matches.map((p) => (
+            <li key={p.name}>
+              <button
+                type="button"
+                role="option"
+                className="block w-full px-2 py-1.5 text-left text-[11px] hover:bg-black/5"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onPick(p);
+                  setQ(p.name);
+                  setOpen(false);
+                }}
+              >
+                <span className="font-semibold">{p.name}</span>
+                <span className="block text-[10px] text-black/55">
+                  ₹{p.rate} per {unitPhrase(p.unit)} · GST {p.gst}%{p.track ? ` · stock ${p.stock} ${p.unit || ""}` : ""}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>,
+          document.body
+        )}
+    </div>
+  );
+}
 
 /* ---------------------------- design context ---------------------------- */
 
@@ -894,6 +1040,7 @@ export function BillDocument({
   placing,
   onPlace,
   focusId,
+  products,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ zone: DropZone; id: string; hint: FieldDrop | null } | null>(null);
@@ -1530,17 +1677,51 @@ export function BillDocument({
                       );
                     }
                     const val = it[c.key] ?? "";
+                    const unitOnQty =
+                      c.key === "qty" &&
+                      mode !== "design" &&
+                      !cols.some((x) => x.key === "unit");
                     const editableCols = cols.filter((x) => x.type !== "index" && x.type !== "computed");
                     const colPos = editableCols.findIndex((x) => x.key === c.key);
                     const focusCell = (row: number, key: string) =>
                       requestAnimationFrame(() => (document.querySelector(`[data-bill-cell="${row}:${key}"]`) as HTMLElement | null)?.focus());
+                    if (fill && products && isItemNameColumn(c)) {
+                      return (
+                        <div key={c.key} className={cellCls}>
+                          <ShopItemCell
+                            products={products}
+                            value={String(val)}
+                            onType={(text) => updateItem(idx, { [c.key]: text, description: text })}
+                            onPick={(p) =>
+                              updateItem(idx, {
+                                [c.key]: p.name,
+                                description: p.name,
+                                hsn: p.hsn,
+                                rate: p.rate,
+                                unit: p.unit,
+                                qty: String(it.qty || "").trim() ? it.qty : "1",
+                                gst: p.gst,
+                                shop_gst: "1",
+                              })
+                            }
+                          />
+                        </div>
+                      );
+                    }
                     return (
                       <div key={c.key} className={cellCls}>
+                        <div className={unitOnQty ? "flex items-baseline justify-end gap-0.5" : undefined}>
                         <Value
                           mode={mode}
                           value={val}
                           onChange={fill && onItemsChange ? (t) => updateItem(idx, { [c.key]: t }) : undefined}
-                          placeholder={isGhost && c.key === "description" ? "Type item name · Tab accepts AI · Enter next row" : ""}
+                          placeholder={
+                            c.key === "qty"
+                              ? "1"
+                              : isGhost && c.key === "description"
+                                ? "Type item name · Tab accepts AI · Enter next row"
+                                : ""
+                          }
                           align={c.align}
                           multiline={c.key === "description"}
                           strong
@@ -1563,6 +1744,10 @@ export function BillDocument({
                           }
                           dataCell={fill ? `${idx}:${c.key}` : undefined}
                         />
+                        {unitOnQty && it.unit && !(fill && isGhost) ? (
+                          <span className="shrink-0 text-[9px] font-semibold text-black/55">{canonicalUnit(it.unit)}</span>
+                        ) : null}
+                        </div>
                       </div>
                     );
                   })}

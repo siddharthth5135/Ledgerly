@@ -158,6 +158,11 @@ export default async function InvoiceDetailPage({
               invoiceId={String(inv.id)}
               irn={inv.irn ? String(inv.irn) : null}
               ewbNumber={inv.ewb_number ? String(inv.ewb_number) : null}
+              irnAckDate={inv.irn_ack_date ? String(inv.irn_ack_date) : null}
+              irnStatus={inv.irn_status ? String(inv.irn_status) : null}
+              total={Number(inv.total_amount || 0)}
+              buyerGstin={inv.customer_gstin ? String(inv.customer_gstin) : null}
+              lastError={inv.gst_submit_error ? String(inv.gst_submit_error) : null}
             />
           </div>
         </aside>

@@ -81,10 +81,10 @@ BEGIN
   END LOOP;
 
   SELECT state INTO v_seller_st FROM owners WHERE id = p_owner_id;
-  v_buyer_st := COALESCE(v_cust.state, NULL);
+  v_buyer_st := NULLIF(trim(COALESCE(p_field_values->>'buyer_state', v_cust.state, '')), '');
 
-  -- Intra-state → CGST+SGST; else IGST (simplified India GST split @ 18 default avg from lines)
-  -- We accumulate GST from each line percent
+  -- A counter bill with no buyer state is same-state (CGST+SGST), matching the bill on screen.
+  -- IGST only when the buyer state is filled and it differs from the shop.
   v_cgst := 0; v_sgst := 0; v_igst := 0;
   FOR v_line IN SELECT * FROM jsonb_array_elements(p_lines)
   LOOP
@@ -93,11 +93,11 @@ BEGIN
       2
     );
     v_gst_pct := COALESCE((v_line->>'gst_percent')::NUMERIC, 18);
-    IF v_seller_st IS NOT NULL AND v_buyer_st IS NOT NULL AND upper(v_seller_st) = upper(v_buyer_st) THEN
+    IF v_buyer_st IS NOT NULL AND v_seller_st IS NOT NULL AND upper(v_seller_st) <> upper(v_buyer_st) THEN
+      v_igst := v_igst + ROUND(v_line_amt * v_gst_pct / 100.0, 2);
+    ELSE
       v_cgst := v_cgst + ROUND(v_line_amt * v_gst_pct / 200.0, 2);
       v_sgst := v_sgst + ROUND(v_line_amt * v_gst_pct / 200.0, 2);
-    ELSE
-      v_igst := v_igst + ROUND(v_line_amt * v_gst_pct / 100.0, 2);
     END IF;
   END LOOP;
 

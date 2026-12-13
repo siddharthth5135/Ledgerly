@@ -15,13 +15,50 @@ export default function SettingsPage() {
   const [gstinCheck, setGstinCheck] = useState("");
   const [gstinResult, setGstinResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [shopType, setShopType] = useState("");
+
+  const businesses = [
+    ["kirana", "Kirana / grocery"],
+    ["pharmacy", "Pharmacy"],
+    ["garments", "Garments"],
+    ["electronics", "Electronics"],
+    ["hardware", "Hardware"],
+    ["wholesale", "Wholesale"],
+    ["distributor", "Distributor"],
+    ["factory", "Factory"],
+    ["restaurant", "Restaurant"],
+    ["services", "Services"],
+    ["other", "My own list"],
+  ];
 
   useEffect(() => {
     fetch("/api/business")
       .then((r) => r.json())
       .then((d) => d.ok && setProfile(d.profile))
       .catch(() => {});
+    fetch("/api/products", { credentials: "include" })
+      .then((r) => r.json())
+      .then((d) => d.ok && setShopType(d.shopType || ""))
+      .catch(() => {});
   }, []);
+
+  async function saveBusiness(next: string) {
+    setShopType(next);
+    setMsg(null);
+    setError(null);
+    const res = await fetch("/api/products", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "setup", shopType: next }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      setError(data.error || "Could not save the business type");
+      return;
+    }
+    setMsg("Business type saved. Purchase bills, godowns, batches, and serials stay available. This choice decides the sample items and which of those you need first.");
+  }
 
   async function saveProfile(e: FormEvent) {
     e.preventDefault();
@@ -127,6 +164,23 @@ export default function SettingsPage() {
         <p className={`mb-4 text-sm ${error ? "text-[var(--danger)]" : "text-[var(--ok)]"}`}>{error || msg}</p>
       )}
 
+      <div className="surface-card mb-6 p-5">
+        <h2 className="font-display text-lg font-semibold">Kind of business</h2>
+        <p className="mt-1 text-xs text-[var(--muted)]">
+          A pharmacy is asked for batch and expiry. Electronics uses serial numbers. A factory or distributor uses more than one godown and cartons. A service business does not count stock. Every business can still open Purchase bills.
+        </p>
+        <select
+          value={shopType}
+          onChange={(e) => void saveBusiness(e.target.value)}
+          className="mt-3 w-full max-w-md rounded-xl border border-[var(--line)] px-3 py-2 text-sm"
+        >
+          <option value="">Choose</option>
+          {businesses.map(([id, label]) => (
+            <option key={id} value={id}>{label}</option>
+          ))}
+        </select>
+      </div>
+
       <div className="grid gap-6 lg:grid-cols-2">
         <form onSubmit={saveProfile} className="surface-card space-y-3 p-5">
           <h2 className="font-display text-lg font-semibold">Business profile</h2>
@@ -138,6 +192,8 @@ export default function SettingsPage() {
                 ["gstin", "GSTIN"],
                 ["state", "State"],
                 ["stateCode", "State code"],
+                ["city", "City (for e-Invoice Loc)"],
+                ["pincode", "PIN code (6 digits)"],
                 ["address", "Address"],
                 ["phone", "Phone"],
                 ["email", "Email"],

@@ -30,6 +30,7 @@ function isPublic(pathname: string) {
   if (pathname.startsWith("/share/") || pathname.startsWith("/api/share/")) return true;
   if (pathname.startsWith("/_next")) return true;
   if (pathname === "/favicon.ico") return true;
+  if (/\.(?:png|svg|jpg|jpeg|gif|webp|ico|mjs|js|txt|map)$/i.test(pathname)) return true;
   return false;
 }
 
@@ -39,6 +40,7 @@ const STAFF_ALLOWED = [
   "/api/invoices",
   "/api/customers", // autocomplete for commercial quick bill
   "/api/templates",
+  "/api/products",
   "/api/auth/me",
   "/api/auth/logout",
 ];
@@ -128,6 +130,6 @@ export async function middleware(req: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|uploads/|pdf\\.worker\\.min\\.mjs|pdfjs-shim\\.js).*)",
+    "/((?!_next/static|_next/image|favicon.ico|uploads/|.*\\.(?:png|svg|jpg|jpeg|gif|webp|ico|mjs|js|txt)$).*)",
   ],
 };

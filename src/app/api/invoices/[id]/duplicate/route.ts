@@ -4,6 +4,8 @@ import { SECURITY_HEADERS } from "@/lib/security";
 import { itemAmount, num } from "@/lib/bill-spec";
 import { loadInvoiceRender } from "@/lib/invoice-render";
 import { spCreateInvoice } from "@/lib/sp";
+import { applyShopToLines } from "@/lib/shop";
+import { query } from "@/lib/db";
 
 export const runtime = "nodejs";
 
@@ -16,6 +18,8 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
     }
     requirePermission(session, "invoices");
     const { id } = await ctx.params;
+    const body = await _req.json().catch(() => ({}));
+    const docType = body?.as === "credit" ? "CRN" : body?.as === "debit" ? "DBN" : "INV";
     const r = await loadInvoiceRender(session.ownerId, id);
     if (!r) {
       return NextResponse.json({ ok: false, error: "Invoice not found" }, { status: 404, headers: SECURITY_HEADERS });
@@ -30,7 +34,7 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
         return [
           {
             description: it.description || "Item",
-            hsn: it.hsn || "9997",
+            hsn: it.hsn || "",
             qty,
             rate: +(amount / qty).toFixed(4),
             gst_percent: Number(it.gst || 18),
@@ -44,7 +48,7 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
         if (qty <= 0) continue;
         lines.push({
           description: String(l.description || "Item"),
-          hsn: String(l.hsn || "9997"),
+          hsn: String(l.hsn || ""),
           qty,
           rate: num(l.rate),
           gst_percent: Number(l.gst_percent || 18),
@@ -56,10 +60,14 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
       return NextResponse.json({ ok: false, error: "Nothing to duplicate" }, { status: 400, headers: SECURITY_HEADERS });
     }
 
+    const shopLines = await applyShopToLines(session.ownerId, lines);
+
     const fieldValues = { ...r.values };
     delete fieldValues.invoice_no;
     delete fieldValues.invoice_date;
 
+    const note =
+      docType === "CRN" ? "Credit note" : docType === "DBN" ? "Debit note" : String(r.inv.notes || "");
     const invoice = await spCreateInvoice({
       ownerId: session.ownerId,
       createdBy: session.userId,
@@ -68,8 +76,8 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
       customerGstin: String(r.inv.customer_gstin || r.values.gstin || "") || undefined,
       customerPhone: String(r.inv.customer_phone || "") || undefined,
       customerEmail: String(r.inv.customer_email || "") || undefined,
-      lines,
-      notes: String(r.inv.notes || ""),
+      lines: shopLines,
+      notes: note,
       source: "quick_bill",
       status: "draft",
       moneyReceived: false,
@@ -78,8 +86,26 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
       fieldValues: { ...fieldValues, __items: r.items },
     });
 
+    const createdId =
+      invoice && typeof invoice === "object" && "id" in invoice ? String((invoice as { id: unknown }).id) : "";
+    if (createdId && docType !== "INV") {
+      await query(
+        `UPDATE invoices SET doc_type = $3, updated_at = NOW() WHERE id = $1 AND owner_id = $2`,
+        [createdId, session.ownerId, docType]
+      ).catch(() => undefined);
+    }
+
     return NextResponse.json(
-      { ok: true, invoice, note: "Duplicated as draft — edit dates/qty then send." },
+      {
+        ok: true,
+        invoice,
+        note:
+          docType === "CRN"
+            ? "Credit note saved as a draft. Register it to get its own IRN."
+            : docType === "DBN"
+              ? "Debit note saved as a draft. Register it to get its own IRN."
+              : "Duplicated as draft — edit dates/qty then send.",
+      },
       { headers: SECURITY_HEADERS }
     );
   } catch (e) {

@@ -28,7 +28,7 @@ type GstApiPublic = {
 const emptyForm = {
   provider: "nic_direct",
   gspName: "",
-  apiEnv: "sandbox",
+  apiEnv: "demo",
   gstin: "",
   einvEnabled: true,
   einvUsername: "",
@@ -64,7 +64,7 @@ export function GstApiSettingsPanel({ businessGstin }: { businessGstin?: string 
       ...f,
       provider: data.gstApi.provider || "nic_direct",
       gspName: data.gstApi.gspName || "",
-      apiEnv: data.gstApi.apiEnv || "sandbox",
+      apiEnv: data.gstApi.apiEnv || "demo",
       gstin: data.gstApi.gstin || data.businessGstin || businessGstin || "",
       einvEnabled: data.gstApi.einvEnabled ?? true,
       ewbEnabled: data.gstApi.ewbEnabled ?? true,
@@ -223,12 +223,38 @@ export function GstApiSettingsPanel({ businessGstin }: { businessGstin?: string 
           <span className="text-xs font-semibold text-[var(--muted)]">Environment</span>
           <select
             value={form.apiEnv}
-            onChange={(e) => setForm({ ...form, apiEnv: e.target.value })}
+            onChange={(e) => {
+              const apiEnv = e.target.value;
+              setForm({
+                ...form,
+                apiEnv,
+                ...(apiEnv === "demo" ? { einvEnabled: true, ewbEnabled: true } : {}),
+              });
+            }}
             className="mt-1 w-full rounded-xl border border-[var(--line)] px-3 py-2 text-sm"
           >
-            <option value="sandbox">Sandbox (test first)</option>
-            <option value="production">Production (live)</option>
+            <option value="demo">Demo (fake bills — no portal)</option>
+            <option value="sandbox">Sandbox (NIC test portal)</option>
+            <option value="production">Production (live government)</option>
           </select>
+          {form.apiEnv === "demo" && (
+            <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted)]">
+              Quill invents DEMO IRNs and e-Way numbers locally. Nothing is uploaded. After Save, open a B2B bill →
+              Register invoice — print alone does not create an IRN. Switch to Sandbox only after you register at
+              einv-apisandbox.nic.in.
+            </p>
+          )}
+          {form.apiEnv === "sandbox" && (
+            <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted)]">
+              Uses NIC&apos;s test servers. Needs sandbox Client Id / username / password from that site&apos;s Register
+              page. Still not a live tax invoice.
+            </p>
+          )}
+          {form.apiEnv === "production" && (
+            <p className="mt-1 text-[11px] font-semibold leading-relaxed text-amber-900">
+              Live portal. Every successful Register writes a real IRN. Do not use while building fake bills.
+            </p>
+          )}
         </label>
         <label className="text-sm">
           <span className="text-xs font-semibold text-[var(--muted)]">Connect via</span>
@@ -254,13 +280,19 @@ export function GstApiSettingsPanel({ businessGstin }: { businessGstin?: string 
         )}
 
         <p className="sm:col-span-2 text-sm font-semibold">e-Invoice API user</p>
+        {form.apiEnv === "demo" && (
+          <p className="sm:col-span-2 text-xs text-[var(--muted)]">
+            Demo mode turns on e-Invoice and e-Way automatically on Save. Leave username/password blank.
+          </p>
+        )}
         <label className="flex items-center gap-2 text-sm sm:col-span-2">
           <input
             type="checkbox"
             checked={form.einvEnabled}
             onChange={(e) => setForm({ ...form, einvEnabled: e.target.checked })}
+            disabled={form.apiEnv === "demo"}
           />
-          Enable e-Invoice (IRN)
+          Enable e-Invoice (IRN){form.apiEnv === "demo" ? " — on in Demo" : ""}
         </label>
         <input
           placeholder={gstApi?.einvUsernameMasked ? `Username (saved ${gstApi.einvUsernameMasked})` : "API username"}
@@ -297,8 +329,9 @@ export function GstApiSettingsPanel({ businessGstin }: { businessGstin?: string 
             type="checkbox"
             checked={form.ewbEnabled}
             onChange={(e) => setForm({ ...form, ewbEnabled: e.target.checked })}
+            disabled={form.apiEnv === "demo"}
           />
-          Enable e-Way Bill
+          Enable e-Way Bill{form.apiEnv === "demo" ? " — on in Demo" : ""}
         </label>
         <label className="flex items-center gap-2 text-sm sm:col-span-2">
           <input

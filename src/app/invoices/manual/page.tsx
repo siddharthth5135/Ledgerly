@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/SiteChrome";
 import { BillDocument, type CustomerSuggestion } from "@/components/BillDocument";
 import { inrExact } from "@/lib/format";
+import { unitPhrase } from "@/lib/units";
 import {
   GST_OVERRIDE_KEY,
   GST_SLABS,
@@ -28,6 +29,40 @@ type Template = { id: string; name: string; layout_json: unknown };
 
 type Suggest = CustomerSuggestion & { email: string | null; address?: string | null };
 
+type ShopRow = {
+  name: string;
+  hsn: string | null;
+  default_rate: string;
+  gst_percent: string;
+  unit: string | null;
+  stock_qty: string;
+  track_stock: boolean;
+  barcode?: string | null;
+  track_batch?: boolean;
+  track_serial?: boolean;
+};
+
+function normItem(s: string) {
+  return s.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function shopLineIssue(items: BillItem[], catalog: ShopRow[]) {
+  const used = new Map<string, number>();
+  for (const it of items) {
+    if (isItemEmpty(it)) continue;
+    const qty = num(it.qty);
+    if (qty <= 0) continue;
+    const hit = catalog.find((p) => normItem(p.name) === normItem(it.description || ""));
+    if (!hit) return `“${(it.description || "").trim() || "This line"}” is not in your shop. Choose an item from the list.`;
+    const next = (used.get(hit.name) || 0) + qty;
+    used.set(hit.name, next);
+    if (hit.track_stock && next > Number(hit.stock_qty) + 1e-9) {
+      return `Only ${Number(hit.stock_qty)} ${hit.unit || "pcs"} of ${hit.name} left. Add stock in Shop or lower the quantity.`;
+    }
+  }
+  return "";
+}
+
 /** Slabs shown as one-tap chips (0.25% gold/diamond slab is reachable via "Custom"). */
 const SLAB_CHIPS: number[] = GST_SLABS.filter((s) => s === 0 || s >= 3);
 
@@ -48,6 +83,12 @@ export default function QuickBillPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [aiReady, setAiReady] = useState(false);
+  const [catalog, setCatalog] = useState<ShopRow[]>([]);
+  const [priceLists, setPriceLists] = useState<{ id: string; name: string }[]>([]);
+  const [priceRates, setPriceRates] = useState<{ price_list_id: string; item: string; rate: string }[]>([]);
+  const [warehouses, setWarehouses] = useState<{ id: string; name: string }[]>([]);
+  const [warehouseId, setWarehouseId] = useState("");
+  const [priceListId, setPriceListId] = useState("");
   const [aiHint, setAiHint] = useState<string | null>(null);
   const [aiGhost, setAiGhost] = useState<{
     label: string;
@@ -61,17 +102,50 @@ export default function QuickBillPage() {
     let cancelled = false;
     (async () => {
       try {
-        const [meRes, tplRes, listRes, aiRes] = await Promise.all([
+        const [meRes, tplRes, listRes, aiRes, shopRes, invRes] = await Promise.all([
           fetch("/api/auth/me", { credentials: "include", cache: "no-store" }),
           fetch("/api/templates?default=1", { credentials: "include", cache: "no-store" }),
           fetch("/api/templates", { credentials: "include", cache: "no-store" }),
           fetch("/api/ai/autofill", { credentials: "include", cache: "no-store" }),
+          fetch("/api/products", { credentials: "include", cache: "no-store" }),
+          fetch("/api/inventory", { credentials: "include", cache: "no-store" }),
         ]);
         const me = await meRes.json();
         const tpl = await tplRes.json();
         const list = await listRes.json().catch(() => ({}));
         const ai = await aiRes.json().catch(() => ({}));
+        const shop = await shopRes.json().catch(() => ({}));
+        const inv = await invRes.json().catch(() => ({}));
         if (cancelled) return;
+        if (Array.isArray(shop.products)) {
+          setCatalog(
+            shop.products.map(
+              (p: {
+                name: string;
+                hsn: string | null;
+                default_rate: string;
+                gst_percent: string;
+                unit: string | null;
+                stock_qty: string;
+                track_stock: boolean;
+              }) => ({
+                name: p.name,
+                hsn: p.hsn,
+                default_rate: p.default_rate,
+                gst_percent: p.gst_percent,
+                unit: p.unit,
+                stock_qty: p.stock_qty,
+                track_stock: p.track_stock,
+                barcode: (p as { barcode?: string | null }).barcode,
+                track_batch: Boolean((p as { track_batch?: boolean }).track_batch),
+                track_serial: Boolean((p as { track_serial?: boolean }).track_serial),
+              })
+            )
+          );
+        }
+        if (Array.isArray(inv.lists)) setPriceLists(inv.lists);
+        if (Array.isArray(inv.rates)) setPriceRates(inv.rates);
+        if (Array.isArray(inv.warehouses)) setWarehouses(inv.warehouses);
         if (me.user?.userType) setUserType(me.user.userType);
         if (Array.isArray(list.templates)) setTemplates(list.templates);
         if (tpl.template) {
@@ -251,6 +325,15 @@ export default function QuickBillPage() {
       setError("Add at least one item line (description, qty, rate).");
       return;
     }
+    if (!catalog.length) {
+      setError("Add items in Shop first. A bill can only use those items.");
+      return;
+    }
+    const shopIssue = shopLineIssue(liveItems, catalog);
+    if (shopIssue) {
+      setError(shopIssue);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -268,6 +351,8 @@ export default function QuickBillPage() {
             // effective rate after a visible discount, so the saved bill matches the page
             rate: +(amount / qty).toFixed(4),
             gst_percent: noTax ? 0 : itemGstPercent(spec, it, billPct),
+            batchNo: it.batchNo || undefined,
+            serial: it.serial || undefined,
           },
         ];
       });
@@ -289,6 +374,8 @@ export default function QuickBillPage() {
           lines,
           notes: values.remark || "",
           source: "quick_bill",
+          priceListId: priceListId || undefined,
+          warehouseId: warehouseId || undefined,
           status,
           moneyReceived,
           amountReceived: moneyReceived ? totals?.grand ?? 0 : 0,
@@ -357,6 +444,48 @@ export default function QuickBillPage() {
           )}
           {/* Sticky command bar */}
           <div className="sticky top-2 z-40 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-[var(--line)] bg-white/95 px-4 py-3 shadow-sm backdrop-blur">
+            {priceLists.length > 0 && (
+              <label className="flex items-center gap-2 text-xs font-semibold">
+                Price list
+                <select
+                  value={priceListId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setPriceListId(id);
+                    if (!id) return;
+                    setItems((prev) =>
+                      prev.map((it) => {
+                        const hit = priceRates.find(
+                          (r) => r.price_list_id === id && r.item.trim().toLowerCase() === it.description.trim().toLowerCase()
+                        );
+                        return hit ? { ...it, rate: String(Number(hit.rate)) } : it;
+                      })
+                    );
+                  }}
+                  className="rounded-lg border border-[var(--line)] px-2 py-1 text-xs font-normal"
+                >
+                  <option value="">Shop price</option>
+                  {priceLists.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {warehouses.length > 1 && (
+              <label className="flex items-center gap-2 text-xs font-semibold">
+                Sell from
+                <select
+                  value={warehouseId}
+                  onChange={(e) => setWarehouseId(e.target.value)}
+                  className="rounded-lg border border-[var(--line)] px-2 py-1 text-xs font-normal"
+                >
+                  <option value="">Every godown, counter first</option>
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>{w.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             {templates.length > 1 && (
               <label className="flex items-center gap-2 text-xs font-semibold">
                 Template
@@ -489,18 +618,50 @@ export default function QuickBillPage() {
             </div>
           </div>
 
-          <p className="px-1 text-xs text-[var(--muted)]">
-            Click any blank on the bill and type — it behaves like a document. Items: type in the
-            last row and a new row appears automatically; hover a row and press <b>×</b> to remove
-            it. Amount, tax, total and words are calculated for you.
-            {userType === "commercial" && (
-              <>
-                {" "}
-                Start typing a <b>customer name</b> to autofill their GSTIN, address and state from
-                your saved customers.
-              </>
-            )}
-          </p>
+          <div className="space-y-1 px-1 text-xs text-[var(--muted)]">
+            <p>
+              Pick an item from Shop. The price is for {liveItems[0]?.unit ? unitPhrase(liveItems[0].unit) : "1 kg, 1 L, or 1 pc"}.
+              Change quantity to 8 and the amount becomes eight times that price. Quantity cannot pass the stock on hand.
+            </p>
+            {liveItems.map((it, i) => {
+              const q = num(it.qty);
+              const rate = num(it.rate);
+              if (!(q > 0) || !(rate >= 0) || !it.description.trim()) return null;
+              const product = catalog.find((p) => p.name.trim().toLowerCase() === it.description.trim().toLowerCase());
+              const itemIndex = items.indexOf(it);
+              return (
+                <div key={`${it.description}-${i}`}>
+                  <p className="font-medium text-[var(--ink)]">
+                    {it.description}: {q} × {inrExact(rate)} per {unitPhrase(it.unit)} = {inrExact(itemAmount(it, spec))}
+                  </p>
+                  {product?.track_batch && (
+                    <input
+                      placeholder="Batch number"
+                      value={it.batchNo || ""}
+                      onChange={(e) => {
+                        const next = [...items];
+                        next[itemIndex] = { ...it, batchNo: e.target.value };
+                        setItems(next);
+                      }}
+                      className="mt-1 rounded-lg border border-[var(--line)] px-2 py-1 text-xs"
+                    />
+                  )}
+                  {product?.track_serial && (
+                    <input
+                      placeholder="Serial number"
+                      value={it.serial || ""}
+                      onChange={(e) => {
+                        const next = [...items];
+                        next[itemIndex] = { ...it, serial: e.target.value };
+                        setItems(next);
+                      }}
+                      className="mt-1 rounded-lg border border-[var(--line)] px-2 py-1 text-xs"
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
 
           <div className="overflow-x-auto rounded-md bg-[#cfd3d8] p-3 sm:p-6">
             <div className="mx-auto w-[210mm] shadow-[0_2px_18px_rgba(0,0,0,0.25)]">
@@ -510,7 +671,37 @@ export default function QuickBillPage() {
                 items={items}
                 mode="fill"
                 onValuesChange={onValuesChange}
-                onItemsChange={setItems}
+                products={catalog.map((p) => ({
+                  name: p.name,
+                  hsn: p.hsn || "",
+                  rate: String(p.default_rate),
+                  gst: String(p.gst_percent),
+                  unit: p.unit || "",
+                  stock: Number(p.stock_qty),
+                  track: p.track_stock,
+                  barcode: p.barcode || "",
+                }))}
+                onItemsChange={(next) => {
+                  setItems(
+                    next.map((it) => {
+                      const hit = catalog.find(
+                        (p) =>
+                          p.name.trim().toLowerCase().replace(/\s+/g, " ") ===
+                          it.description.trim().toLowerCase().replace(/\s+/g, " ")
+                      );
+                      if (!hit) return it;
+                      return {
+                        ...it,
+                        description: hit.name,
+                        rate: String(it.rate || "").trim() ? it.rate : String(hit.default_rate),
+                        hsn: it.hsn || hit.hsn || "",
+                        unit: it.unit || hit.unit || "",
+                        gst: String(hit.gst_percent),
+                        shop_gst: "1",
+                      };
+                    })
+                  );
+                }}
                 suggestions={suggests}
                 onPickSuggestion={pickSuggest}
               />

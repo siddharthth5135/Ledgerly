@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { BillDocument } from "@/components/BillDocument";
+import { GovtMarks } from "@/components/GovtMarks";
 import { inrExact } from "@/lib/format";
 import { loadInvoiceRender } from "@/lib/invoice-render";
 import { verifyShareToken } from "@/lib/share-token";
@@ -42,8 +43,26 @@ export default async function SharedInvoicePage({
     </article>
   );
 
+  const marks = (
+    <GovtMarks
+      irn={r.inv.irn ? String(r.inv.irn) : null}
+      qr={r.inv.irn_qr ? String(r.inv.irn_qr) : null}
+      ackNo={r.inv.irn_ack_no ? String(r.inv.irn_ack_no) : null}
+      ackDate={r.inv.irn_ack_date ? String(r.inv.irn_ack_date) : null}
+      ewbNumber={r.inv.ewb_number ? String(r.inv.ewb_number) : null}
+      ewbValidUpto={r.inv.ewb_valid_upto ? String(r.inv.ewb_valid_upto) : null}
+      cancelled={String(r.inv.irn_status || "") === "cancelled"}
+      irnStatus={r.inv.irn_status ? String(r.inv.irn_status) : null}
+    />
+  );
+
   if (raw === "1") {
-    return <div className="bg-white text-black">{bill}</div>;
+    return (
+      <div className="bg-white text-black">
+        {bill}
+        {marks}
+      </div>
+    );
   }
 
   return (
@@ -63,7 +82,10 @@ export default async function SharedInvoicePage({
         </div>
       </div>
       <div className="mx-auto w-[210mm] py-4 print:py-0">
-        <div className="shadow-[0_2px_18px_rgba(0,0,0,0.25)] print:shadow-none">{bill}</div>
+        <div className="shadow-[0_2px_18px_rgba(0,0,0,0.25)] print:shadow-none">
+          {bill}
+          {marks}
+        </div>
       </div>
     </div>
   );
